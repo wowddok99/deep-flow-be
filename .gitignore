@@ -42,3 +42,6 @@ md/
 ### Claude ###
 .claude/
 CLAUDE.md
+
+### Agents ###
+.agents/
