@@ -1,31 +1,35 @@
 package com.deepflow.application.achievement;
 
+import com.deepflow.application.port.out.achievement.SessionTimeScheduleStore;
+import com.deepflow.application.port.out.achievement.SessionTimeScheduleStore.DueSessionTimeTask;
 import com.deepflow.application.port.out.notification.AchievementNotifier;
 import com.deepflow.domain.achievement.Achievement;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.time.Instant;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.*;
 
 /**
- * 세션 시작 시 시간 기반 칭호 체크를 임계치 시점에 맞춰 예약
+ * 세션 시작 시 시간 기반 칭호 체크를 외부 지연 저장소에 예약하고 만기 시점에 평가
  *
- * 폴링 대신 예약 실행을 사용해 장시간 세션 칭호 반영 지연 최소화
+ * JVM 메모리 대신 외부 저장소를 사용해 다중 WAS 환경에서도 세션 시작·종료 인스턴스가 달라도
+ * 예약 취소와 실시간 칭호 평가가 누락되지 않도록 보장
  */
 @Slf4j
 @Component
+@RequiredArgsConstructor
 public class SessionTimeScheduler {
 
     private final AchievementService achievementService;
     private final AchievementNotifier achievementNotifier;
-    private final ScheduledExecutorService executor;
+    private final SessionTimeScheduleStore scheduleStore;
 
-    // 세션 종료 시 남은 예약을 취소하기 위해 세션별 Future 보관
-    private final Map<Long, List<ScheduledFuture<?>>> scheduledTasks = new ConcurrentHashMap<>();
+    private static final int POLL_BATCH_SIZE = 50;
 
-    private static final long[] CHECK_POINTS = {
+    static final long[] CHECK_POINTS = {
             10,      // D-00
             300,     // D-01 (5분)
             900,     // D-02 (15분)
@@ -37,38 +41,46 @@ public class SessionTimeScheduler {
             18_000,  // D-08 (5시간)
     };
 
-    public SessionTimeScheduler(AchievementService achievementService,
-                                AchievementNotifier achievementNotifier) {
-        this.achievementService = achievementService;
-        this.achievementNotifier = achievementNotifier;
-        this.executor = Executors.newScheduledThreadPool(2, r -> {
-            Thread t = new Thread(r, "time-achievement");
-            t.setDaemon(true);
-            return t;
-        });
+    /**
+     * 세션의 시간 칭호 체크포인트를 현재 시각 기준으로 예약
+     */
+    public void scheduleForSession(Long userId, Long sessionId) {
+        try {
+            scheduleStore.scheduleAll(userId, sessionId, CHECK_POINTS, Instant.now());
+            log.debug("시간 칭호 체크 예약: sessionId={}, checkPoints={}개", sessionId, CHECK_POINTS.length);
+        } catch (Exception e) {
+            // 예약 실패가 세션 시작 본 흐름을 막지 않도록 경고만 남김 (종료 시 재평가로 보완)
+            log.warn("시간 칭호 체크 예약 실패: sessionId={}, msg={}", sessionId, e.getMessage());
+        }
     }
 
-    public void scheduleForSession(Long userId, Long sessionId) {
-        List<ScheduledFuture<?>> futures = new CopyOnWriteArrayList<>();
+    /**
+     * 세션 종료 또는 삭제 시 남아 있는 시간 칭호 체크 예약을 취소
+     */
+    public void cancelForSession(Long sessionId) {
+        try {
+            scheduleStore.cancelAll(sessionId);
+            log.debug("시간 칭호 체크 취소: sessionId={}", sessionId);
+        } catch (Exception e) {
+            log.warn("시간 칭호 체크 취소 실패: sessionId={}, msg={}", sessionId, e.getMessage());
+        }
+    }
 
-        for (long checkPoint : CHECK_POINTS) {
-            ScheduledFuture<?> future = executor.schedule(
-                    () -> checkAchievement(userId, sessionId),
-                    checkPoint,
-                    TimeUnit.SECONDS
-            );
-            futures.add(future);
+    /**
+     * 만기된 시간 칭호 체크 예약을 주기적으로 선점해 평가
+     */
+    @Scheduled(fixedDelay = 2000L)
+    public void processDueChecks() {
+        List<DueSessionTimeTask> dueTasks;
+        try {
+            dueTasks = scheduleStore.pollDue(Instant.now(), POLL_BATCH_SIZE);
+        } catch (Exception e) {
+            log.warn("시간 칭호 예약 조회 실패: {}", e.getMessage());
+            return;
         }
 
-        scheduledTasks.put(sessionId, futures);
-        log.debug("시간 칭호 체크 예약: sessionId={}, checkPoints={}개", sessionId, CHECK_POINTS.length);
-    }
-
-    public void cancelForSession(Long sessionId) {
-        List<ScheduledFuture<?>> futures = scheduledTasks.remove(sessionId);
-        if (futures != null) {
-            futures.forEach(f -> f.cancel(false));
-            log.debug("시간 칭호 체크 취소: sessionId={}", sessionId);
+        for (DueSessionTimeTask task : dueTasks) {
+            checkAchievement(task.userId(), task.sessionId());
         }
     }
 
