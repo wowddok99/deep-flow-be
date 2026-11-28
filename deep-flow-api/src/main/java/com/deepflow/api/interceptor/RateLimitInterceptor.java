@@ -118,21 +118,9 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         return null;
     }
 
-    // 프록시 뒤에서 동작할 때 원 클라이언트 기준으로 rate limit 적용
+    // 클라이언트가 X-Forwarded-For 를 위조해 한도를 우회하지 못하도록
+    // Spring 의 forward-headers-strategy 가 해석한 remoteAddr 사용
     private String getClientIp(HttpServletRequest request) {
-        String ip = request.getHeader("X-Forwarded-For");
-        if (ip != null && !ip.isEmpty() && !"unknown".equalsIgnoreCase(ip)) {
-            // X-Forwarded-For 는 첫 값이 원 클라이언트 IP
-            return ip.split(",")[0].trim();
-        }
-        ip = request.getHeader("Proxy-Client-IP");
-        if (ip != null && !ip.isEmpty() && !"unknown".equalsIgnoreCase(ip)) {
-            return ip;
-        }
-        ip = request.getHeader("WL-Proxy-Client-IP");
-        if (ip != null && !ip.isEmpty() && !"unknown".equalsIgnoreCase(ip)) {
-            return ip;
-        }
         return request.getRemoteAddr();
     }
 }
