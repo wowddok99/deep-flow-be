@@ -18,11 +18,18 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 import java.util.Collections;
 import java.util.Optional;
+import java.util.Set;
 
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
+
+    private static final Set<String> SSE_STREAM_PATHS = Set.of(
+            "/api/v1/achievements/stream",
+            "/api/v1/notifications/comments/stream",
+            "/api/v1/crews/presence/stream"
+    );
 
     private final TokenProvider tokenProvider;
 
@@ -57,12 +64,18 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             return bearerToken.substring(7);
         }
 
-        // EventSource 는 커스텀 헤더를 보낼 수 없어 SSE 연결에서 쿼리 토큰 허용
-        String tokenParam = request.getParameter("token");
-        if (StringUtils.hasText(tokenParam)) {
-            return tokenParam;
+        // EventSource 는 커스텀 헤더를 보낼 수 없어 SSE 스트림 경로에 한해 쿼리 토큰 허용
+        if (isSseStreamPath(request.getRequestURI())) {
+            String tokenParam = request.getParameter("token");
+            if (StringUtils.hasText(tokenParam)) {
+                return tokenParam;
+            }
         }
 
         return null;
+    }
+
+    private boolean isSseStreamPath(String requestUri) {
+        return requestUri != null && SSE_STREAM_PATHS.contains(requestUri);
     }
 }

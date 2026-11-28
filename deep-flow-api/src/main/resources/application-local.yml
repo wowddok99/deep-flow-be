@@ -4,12 +4,16 @@ spring:
     username: root
     password: root
 
+  flyway:
+    enabled: false
+
   jpa:
     hibernate:
       ddl-auto: update
     defer-datasource-initialization: true
     properties:
       hibernate:
+        format_sql: true
         show_sql: true
 
   sql:

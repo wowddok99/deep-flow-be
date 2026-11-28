@@ -17,9 +17,8 @@ public class SseCrewPresenceNotifier implements CrewPresenceNotifier {
     public void broadcastToUsers(List<Long> userIds, CrewPresencePayload payload) {
         if (userIds == null || userIds.isEmpty()) return;
         for (Long userId : userIds) {
-            if (sseEmitterManager.isConnected(userId, SseEmitterManager.Channel.CREW_PRESENCE)) {
-                sseEmitterManager.send(userId, SseEmitterManager.Channel.CREW_PRESENCE, "crew-presence", payload);
-            }
+            // 수신자가 다른 인스턴스에 연결돼 있을 수 있으므로 로컬 연결 여부와 무관하게 발행
+            sseEmitterManager.send(userId, SseEmitterManager.Channel.CREW_PRESENCE, "crew-presence", payload);
         }
     }
 }
