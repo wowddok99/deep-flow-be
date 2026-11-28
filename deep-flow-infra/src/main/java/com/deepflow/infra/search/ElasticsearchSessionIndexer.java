@@ -15,7 +15,8 @@ import java.util.List;
 @Slf4j
 @Component
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "app.outbox.worker.enabled", havingValue = "true", matchIfMissing = true)
+// Elasticsearch 검색 모드에서만 외부 색인기 활성화
+@ConditionalOnProperty(name = "app.search.engine", havingValue = "es")
 public class ElasticsearchSessionIndexer implements SessionIndexer {
 
     private final SessionDocumentRepository documentRepository;
